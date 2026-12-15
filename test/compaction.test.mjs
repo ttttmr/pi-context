@@ -473,6 +473,32 @@ test("saved range survives reopening, restores at backup, and does not affect a 
     } finally { await resumed?.dispose(); await h.dispose(); }
 });
 
+test("a fresh context_compact prevents a redundant threshold summary before the next response", { timeout: 10000 }, async () => {
+    const h = await createHarness({ settings: { compaction: {
+        enabled: true, reserveTokens: 118000, keepRecentTokens: 20,
+    } } });
+    try {
+        const outcomes = [];
+        h.session.subscribe((event) => {
+            if (event.type === "compaction_end") outcomes.push([event.reason, event.aborted]);
+        });
+        // Pi counts the handoff in both the tool call and the saved summary. Together with
+        // the old prompt this crosses 10k tokens, but the next request only needs the summary.
+        await h.run("HIDDEN_BODY " + "x".repeat(24000), [
+            h.reply(h.call("context_compact", { target: "root", summary: "HANDOFF " + "s".repeat(10000) }, "c1")),
+            h.reply("continued"),
+        ]);
+        assert.deepEqual(h.errors, []);
+        assert.deepEqual(outcomes, [["threshold", true]]);
+        assert.ok(!h.sm.getBranch().some((entry) => entry.type === "compaction"));
+        const continuation = view(h.requests[1]);
+        assert.equal(continuation.length, 1);
+        assert.match(continuation[0], /^user:context_compact complete.*HANDOFF/s);
+        assert.doesNotMatch(continuation[0], /HIDDEN_BODY/);
+        assert.equal(textOf(h.sm.getLeafEntry().message.content), "continued");
+    } finally { await h.dispose(); }
+});
+
 for (const reason of ["manual", "threshold", "overflow"]) {
     test(`${reason} native compaction excludes hidden text and file operations while using Pi's generator`, { timeout: 10000 }, async () => {
         const h = await createHarness({ settings: { compaction: {
