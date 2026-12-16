@@ -111,15 +111,17 @@ Range rules are read from raw ancestors, including summaries hidden by later ran
 
 ## Native compaction integration
 
-The `session_before_compact` handler filters `preparation.messagesToSummarize` and `preparation.turnPrefixMessages` with the same range rules, then rebuilds `preparation.fileOps` from the retained messages (including recorded nested tool calls). It carries forward cumulative read/modified paths from the previous default native summary. Pi's default summarizer, prompts, and manual/threshold/overflow compaction flow continue normally; the hook supplies filtered summary input rather than a replacement summary.
+Pi checks its automatic threshold before the `context` hook hides folded history. Immediately after `context_compact`, Pi can count both the old conversation and the new summary. The `session_before_compact` handler rechecks `threshold` events against `contextWindow - preparation.settings.reserveTokens`, using Pi's effective reserve for the model. It returns `{ cancel: true }` only when Pi's count exceeds that threshold and the filtered estimate fits. Pi can report “Auto-compaction cancelled”; the saved handoff stays active and the next request proceeds without a second summary.
+
+`getCompactionContextUsage()` estimates the visible messages until a successful assistant response reports usage for the new context or Pi records a native compaction. Otherwise it returns Pi's usage unchanged. Unknown counts, genuine threshold crossings, manual `/compact`, and overflow recovery proceed through the normal native path.
+
+For native compactions that proceed, the handler filters `preparation.messagesToSummarize` and `preparation.turnPrefixMessages` with the same range rules, then rebuilds `preparation.fileOps` from the retained messages (including recorded nested tool calls). It carries forward cumulative read/modified paths from the previous default native summary. Pi still generates the summary.
 
 This mutates the shared preparation object. That behavior is verified against Pi 1.2.0, but is not an explicitly documented returned hook contract. Keep an integration regression test that observes the default summarizer's input and resulting file metadata, and rerun it when upgrading Pi.
 
-Pi selects native compaction triggers and cut points using its canonical projection before this hook runs. That projection does not apply the extension's range rules, so trigger timing and cut-point selection may still reflect raw history. Filtering the summary input does not establish full parity with the provider-visible request.
-
 ## Cancellation
 
-Only these cancel, and each appends a hidden `pi-context` notice and folds nothing:
+Only these cancel a `context_compact` request, and each appends a hidden `pi-context` notice and folds nothing:
 
 - More than one compact request in one step (all are cancelled, even if the script catches the error).
 - The step was interrupted. An interrupted tool step still reports a completed assistant message, so check `ctx.signal?.aborted`, not only `event.outcome`.
@@ -139,7 +141,7 @@ Not cancel reasons: queued user input (delivered after the summary), a script th
 - The transcript does not jump: folded history stays visible to the user, only the model no longer sees it.
 - User `!` bash output and branch summaries inside the folded range stay in context.
 - Other context handlers that both rewrite and add messages with colliding provenance can make source matching ambiguous; unknown additions are retained rather than deleting extension state.
-- Native compaction trigger timing and cut-point selection can reflect history hidden by range rules; the hook filters the summary inputs only.
+- Pi selects native cut points before the hook runs, so they can still reflect hidden history. The threshold recheck uses a token estimate until the provider reports usage.
 - The preparation mutation used by the native hook needs regression coverage across Pi upgrades.
 - An unawaited `context_compact` in a script happens to work (registration is synchronous) but is not a supported pattern.
 
@@ -159,7 +161,8 @@ Not cancel reasons: queued user input (delivered after the summary), a script th
 | Target in context / folded checks | `locateContextTarget` in `src/index.ts`, `isFoldedEntry` in `src/compaction-context.ts`, using `getCompactionProjection` |
 | Saved range reconstruction and shared projection | `getCompactionHiddenIds`, `getCompactionProjection` in `src/compaction-context.ts` |
 | Request filtering and usage estimates | `filterCompactionMessages`, `getCompactionContextUsage` in `src/compaction-context.ts` |
-| Native summary input and file metadata | `filterNativeCompaction` in `src/compaction-context.ts`; `session_before_compact` handler in `src/index.ts` |
+| Native threshold recheck | `session_before_compact` handler in `src/index.ts`, using `getCompactionContextUsage` |
+| Native summary input and file metadata | `filterNativeCompaction` in `src/compaction-context.ts` |
 | Fold plan and summary content | `planCompaction`, `isManagementResult` |
 | Validation and pending request | `context_compact` `execute()` |
 | Boundary, cancellation, backup label | `turn_end` handler |

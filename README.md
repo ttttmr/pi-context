@@ -33,6 +33,8 @@ ACM (**A**gentic **C**ontext **M**anagement) works automatically with Pi >= 1.2.
 
 After a compaction the transcript shows a one-line "Context compacted" message (press `ctrl+o` to expand the handoff summary); earlier messages stay visible, and the backup checkpoint (or `/tree`) returns to the original context.
 
+If Pi shows “Auto-compaction cancelled” immediately after `context_compact`, the new summary already brought the estimated context within Pi's limit. The agent continues without generating a second summary. You can still run `/compact` manually.
+
 ### Checkpoint naming and timeline estimates
 
 Use checkpoint names ending in `-start`, `-done`, `-pivot`, `-pause`, or `-resume` to declare a task or phase change, keeping the scope prefix consistent within a phase's lifecycle (for example `parser-investigation-start` → `parser-investigation-done`). Other names remain valid ordinary anchors. Timeline displays the parsed phase next to each label, folds hidden intervals with message counts and approximate tokens using Pi's heuristic, marks already-compacted history (it cannot be a compact target), and marks off-path summaries. Interval estimates describe historical content, exclude internal context-management traffic, and are not exact current-model occupancy or reclaimable space.

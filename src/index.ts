@@ -217,6 +217,15 @@ export default function (pi: ExtensionAPI) {
 
     pi.on("context", (event, ctx) => ({ messages: filterCompactionMessages(ctx.sessionManager, event.messages) }));
     pi.on("session_before_compact", (event, ctx) => {
+        // Pi checks the threshold before the context hook hides folded history.
+        if (event.reason === "threshold") {
+            const raw = ctx.getContextUsage();
+            const visible = getCompactionContextUsage(ctx.sessionManager, raw);
+            if (raw?.tokens != null && visible?.tokens != null) {
+                const threshold = raw.contextWindow - event.preparation.settings.reserveTokens;
+                if (raw.tokens > threshold && visible.tokens <= threshold) return { cancel: true };
+            }
+        }
         filterNativeCompaction(ctx.sessionManager, event);
     });
 
